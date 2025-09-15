@@ -17,8 +17,12 @@
 #include <M5Stack.h>
 #include <Wire.h>
 #include <VL53L0X.h>
+#include <math.h>
+#include "BreathWave.h"
 
+// === モジュール ===
 VL53L0X sensor;
+BreathWave breath(0.5f, 1.0f, 0.3f, 0.5f);
 
 const int SDApin = 21; //SDAピン番号
 const int SCLpin = 22; //SCLピン番号
@@ -32,8 +36,12 @@ const int CH_L = 3;
 const int FREQ = 20000;  // 20 kHz
 const int RES  = 10;     // 10bit (0..1023)
 // const int MAX_DUTY = 1023;
-const int MAX_DUTY = 500;
-float maxDuty = 1023;
+// int MAX_DUTY = 500;
+int maxDuty = 500;
+int MAXLEVEL = 1023;
+int MINLEVEL = 1023;
+int MINLEVEL_FINAL = 0;
+// int MINLEVEL_FINAL = 500;
 // const int MAX_DUTY = (1 << RES) - 1;  // =1023
 // サイン波パラメータ
 const float PERIOD = 4000.0;  // 周期 [ms] （ここで動作速度を調整）
@@ -53,6 +61,12 @@ uint64_t totalFrame = 0;
 float sensorResetTime = 0;
 int sensorResetTimes = 0;
 const int SENSORRESETTIME = 60;
+
+// --- sd ---
+#define MAX_DATA 10000   // 配列の最大サイズ
+float rateList[MAX_DATA];
+int valueCount = 0;      // 実際に読み込んだ要素数
+int cursol =  0;
 
 // 速度: 0..1023
 void extend(int speed){
@@ -160,6 +174,46 @@ void sensorReset()
   sensor.startContinuous();
 }
 
+// --- sd ---
+void sd()
+{
+  M5.Lcd.println("SD CSV Read Test");
+
+  // SDカード初期化
+  while (!SD.begin()) {
+    M5.Lcd.setCursor(0, 150);
+    M5.Lcd.printf("faild road sd");
+  }
+  M5.Lcd.setCursor(0, 150);
+  M5.Lcd.println("SD Card initialized.");
+
+  // CSVファイルを開く
+  File file = SD.open("/data.csv");
+  if (!file) {
+    M5.Lcd.setCursor(0, 150);
+    M5.Lcd.println("Failed to open file!");
+    while (1);
+  }
+
+  // 1行ずつ読み込み
+  while (file.available() && valueCount < MAX_DATA) {
+    String line = file.readStringUntil('\n');  // 行を取得
+    line.trim();                               // 空白/改行削除
+    if (line.length() > 0) {
+      float val = line.toFloat();              // String → float
+      rateList[valueCount] = val;                // 配列に格納
+      valueCount++;
+    }
+  }
+  file.close();
+  M5.Lcd.setCursor(0, 150);
+  M5.Lcd.println("SD Done!");
+}
+// easeOutSine イージング関数
+// x は 0.0 ～ 1.0 の範囲で渡すことを想定
+float easeOutSine(float x) {
+    return sinf((x * M_PI) / 2.0f);
+}
 void setup()
 {
   M5.begin();
@@ -169,6 +223,8 @@ void setup()
   M5.Lcd.setTextSize(2); //高さ16　26文字/行
   // sensorReset
   sensorReset();
+  // sd
+  sd();
 
   M5.Lcd.println("VL53L0X Started");
   // ---moter---
@@ -185,8 +241,8 @@ void setup()
   ledcWrite(CH_R, 1023);
   delay(1000);
   lastNow = millis();
+  M5.Lcd.fillScreen(BLACK);
 }
-
 void loop()
 {
   unsigned long now = millis();
@@ -213,14 +269,26 @@ void loop()
     totalFrame++;
     M5.Lcd.setCursor(0, 160);
     M5.Lcd.printf("TOTALFRAME %d", totalFrame);
+    if ((int)totalFrame % 3  == 0)
+    {
+      maxDuty = MINLEVEL + (MAXLEVEL - MINLEVEL) * easeOutSine(rateList[cursol]);
+      cursol++;
+      if(cursol >= valueCount)
+      {
+        cursol = 0;
+      }
+      M5.Lcd.setCursor(0, 180);
+      M5.Lcd.printf("csv index %d", cursol);
+    }
+    
   }else{
     return;
   }
   // 起動時は回転が安定しないので、ある程度速い速度から落としていく
-  maxDuty -= 0.5f;
-  if(maxDuty < MAX_DUTY)
+  MINLEVEL -= 0.5f;
+  if(MINLEVEL < MINLEVEL_FINAL)
   {
-    maxDuty = MAX_DUTY;
+    MINLEVEL = MINLEVEL_FINAL;
   }
   int distance = sensor.readRangeContinuousMillimeters();
   if (sensor.timeoutOccurred()) {
@@ -281,7 +349,7 @@ void loop()
   // --- 出力PWM ---
   int duty = maxDuty * coef;
   // int duty = (int)(fabs(s) * maxDuty * coef);
-  if (duty > maxDuty) duty = maxDuty;
+  if (duty > MAXLEVEL) duty = maxDuty;
 
   // if (s >= 0) {
   //   ledcWrite(CH_R, duty);
@@ -296,5 +364,16 @@ void loop()
   M5.Lcd.setCursor(0, 30);
   M5.Lcd.printf("distance[mm]: %5d  phi: %d coef:%.2f duty:%4d\n", distance, phi, coef, duty);
 
+  M5.Lcd.setCursor(0, 90);
+  M5.Lcd.printf("sd data num %d", valueCount);
   // delay(1);  // 更新周期
+
+  // BreathWave
+
+  float dt = 0.016f; // 60fps
+  breath.update(dt);
+
+  float value = breath.getValue01();
+  M5.Lcd.setCursor(0, 200);
+  M5.Lcd.printf("BreathWave %f", value);
 }
