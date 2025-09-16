@@ -19,10 +19,13 @@
 #include <VL53L0X.h>
 #include <math.h>
 #include "BreathWave.h"
+#include "PinkNoise.h"
 
 // === モジュール ===
 VL53L0X sensor;
-BreathWave breath(0.5f, 1.0f, 0.3f, 0.5f);
+BreathWave breath(1.0f, 0.1f, 0.1f, 0.2f);
+PinkNoiseGenerator pn;
+PinkNoiseGenerator pnFreq;
 
 const int SDApin = 21; //SDAピン番号
 const int SCLpin = 22; //SCLピン番号
@@ -41,6 +44,7 @@ int maxDuty = 500;
 int MAXLEVEL = 1023;
 int MINLEVEL = 1023;
 int MINLEVEL_FINAL = 0;
+int MOVIEFPS = 3;
 // int MINLEVEL_FINAL = 500;
 // const int MAX_DUTY = (1 << RES) - 1;  // =1023
 // サイン波パラメータ
@@ -67,6 +71,18 @@ const int SENSORRESETTIME = 60;
 float rateList[MAX_DATA];
 int valueCount = 0;      // 実際に読み込んだ要素数
 int cursol =  0;
+
+// ---simulation ---
+float simulationTime = 0;
+float simulationTime_past = 0;
+float simulationDuration = 0;
+bool isSimulationMode = false;
+int minY = 40;             // 上端
+int maxY = 200;            // 下端
+int centerX = 250;         // 中央X座標
+int lastY = -1;            // 前回のY座標（消去用）
+
+
 
 // 速度: 0..1023
 void extend(int speed){
@@ -195,14 +211,44 @@ void sd()
     while (1);
   }
 
+  bool firstLine = true;
   // 1行ずつ読み込み
   while (file.available() && valueCount < MAX_DATA) {
     String line = file.readStringUntil('\n');  // 行を取得
     line.trim();                               // 空白/改行削除
     if (line.length() > 0) {
-      float val = line.toFloat();              // String → float
-      rateList[valueCount] = val;                // 配列に格納
-      valueCount++;
+      if (firstLine) {
+        // --- 初期値行 ---
+        int firstComma  = line.indexOf(',');
+        int secondComma = line.indexOf(',', firstComma + 1);
+        int thirdComma  = line.indexOf(',', secondComma + 1);
+        int fourthComma = line.indexOf(',', thirdComma + 1);
+        int fifthComma  = line.indexOf(',', fourthComma + 1);
+        int sixthComma  = line.indexOf(',', fifthComma + 1);
+
+
+        if (firstComma > 0 && secondComma > firstComma) {
+          String maxStr = line.substring(0, firstComma);
+          String minStr = line.substring(firstComma + 1, secondComma);
+          String fpsStr = line.substring(secondComma + 1, thirdComma);
+          String timeStr = line.substring(thirdComma + 1, fourthComma);
+          String freqStr = line.substring(fourthComma + 1, fifthComma);
+          String strengthStr = line.substring(fifthComma + 1, sixthComma);
+          String lerpStr = line.substring(sixthComma + 1, line.length());
+          // moter
+          MAXLEVEL = maxStr.toInt();
+          MINLEVEL_FINAL = minStr.toInt();
+          MOVIEFPS     = fpsStr.toInt();
+          // set simulation
+          simulationDuration = timeStr.toFloat();
+          breath.setParameter(freqStr.toFloat()/10.0f, strengthStr.toFloat()/10.0f, lerpStr.toFloat());
+        }
+        firstLine = false;  // 以降はデータ行
+      } else {
+        float val = line.toFloat();              // String → float
+        rateList[valueCount] = val;                // 配列に格納
+        valueCount++;
+      }
     }
   }
   file.close();
@@ -242,6 +288,10 @@ void setup()
   delay(1000);
   lastNow = millis();
   M5.Lcd.fillScreen(BLACK);
+  // ---simulation---
+  PinkNoise_init(&pn);
+  PinkNoise_init(&pnFreq);
+
 }
 void loop()
 {
@@ -251,129 +301,153 @@ void loop()
   lastNow = now;
   sensorResetTime += (float)(deltaTime / 1000.0f);
   M5.Lcd.setCursor(0, 120);
-  M5.Lcd.printf("now %f", sensorResetTime);
-  // 16msごとに実行
-  if ((float)((now - lastFrame)/1000.0f) >= frameTime) {
-    lastFrame = now;
-    // M5.Lcd.setCursor(0, 120);
-    // M5.Lcd.printf("now %f", now);
-    if (sensorResetTime > SENSORRESETTIME)
-    {
-      // sensorReset
-      sensorReset();
-      sensorResetTimes++;
-      sensorResetTime = 0;
-      M5.Lcd.setCursor(0, 140);
-      M5.Lcd.printf("RESETSENSOR %d", sensorResetTimes);
-    }
-    totalFrame++;
-    M5.Lcd.setCursor(0, 160);
-    M5.Lcd.printf("TOTALFRAME %d", totalFrame);
-    if ((int)totalFrame % 3  == 0)
-    {
-      maxDuty = MINLEVEL + (MAXLEVEL - MINLEVEL) * easeOutSine(rateList[cursol]);
-      cursol++;
-      if(cursol >= valueCount)
-      {
-        cursol = 0;
-      }
-      M5.Lcd.setCursor(0, 180);
-      M5.Lcd.printf("csv index %d", cursol);
-    }
-    
-  }else{
-    return;
-  }
-  // 起動時は回転が安定しないので、ある程度速い速度から落としていく
-  MINLEVEL -= 0.5f;
-  if(MINLEVEL < MINLEVEL_FINAL)
+  M5.Lcd.printf("now %lu", sensorResetTime);
+  if (isSimulationMode)
   {
-    MINLEVEL = MINLEVEL_FINAL;
-  }
-  int distance = sensor.readRangeContinuousMillimeters();
-  if (sensor.timeoutOccurred()) {
-    M5.Lcd.setCursor(0, 80);
-    M5.Lcd.print("TIMEOUT");
-  } else {
-    M5.Lcd.setCursor(0, 80);
-    M5.Lcd.print("        ");
-  }
-
-  // --- 最大値/最小値の記録 ---
-  if (distance > 100 && distance < 300) {  // 有効値のみ
-    if (distance < distanceMin) distanceMin = distance;
-    if (distance > distanceMax) distanceMax = distance;
-  }
-
-  // キャリブレーション完了判定（ある程度差が取れたら）
-  if (!calibrated && (distanceMax - distanceMin > 100)) {
-    calibrated = true;
-    M5.Lcd.setCursor(0, 120);
-    M5.Lcd.printf("Calib OK: min=%d, max=%d\n", distanceMin, distanceMax);
-  }
-
-  // --- サイン波PWM ---
-  unsigned long t = millis() - startMillis;
-  float theta = 2.0 * PI * (t % (unsigned long)PERIOD) / PERIOD;
-  float s = sin(theta); // -1 .. +1
-
-  // // --- 位相角の算出（距離ベース）---
-  // float phi = 0.0;
-  // float norm = 0.0;
-  // if (calibrated) {
-  //   norm = (float)(distance - distanceMin) / (distanceMax - distanceMin); // 0..1
-  //   if (norm < 0) norm = 0;
-  //   if (norm > 1) norm = 1;
-  //   phi = norm * PI;  // 0 (下) → π (上)
-  // }
-
-  // --- 補正係数の計算 ---
-  float coef = 1.0;
-  // 速度方向の算出
-  int phi = computePhase(distance);
-  if (calibrated) {
-    if (phi) {
-      // 上昇時 → トルク不足なので強め (例: 1.2倍)
-      coef = 1.4;
-      coef = coef - distansRate * distansRate * distansRate * 0.95f;
-    } else {
-      // 下降時 → 重力で加速するので弱め (例: 0.8倍)
-      coef = 0.55;
-      coef = coef - distansRate * distansRate * 0.27f;
-      // 位相に応じてさらに調整しても良い（例: cos(phi)など）
-      coef = coef + (1 - distansRate) * (1 - distansRate) * (1 - distansRate) * 0.7f;
-      // ledcWrite(CH_L, MAX_DUTY * coef * 0.5);
+    // ----------------------------- simulation mode -----------------------------
+    // BreathWave
+    float dt = 0.016f; // 60fps
+    breath.update(dt, &pn, &pnFreq);
+    float breathRate = breath.getValue01();
+    M5.Lcd.setCursor(0, 200);
+    M5.Lcd.printf("BreathWave %f", breathRate);
+    int duty_sim = breathRate * MAXLEVEL;
+    ledcWrite(CH_R, duty_sim);
+    simulationTime += (float)(deltaTime / 1000.0f);
+    if (simulationTime >= simulationDuration)
+    {
+      isSimulationMode = false;
+      simulationTime = 0;
+      simulationTime_past = 0;  
     }
+    int y = map(breathRate * 1000, 0, 1000, minY, maxY);  // mapはlongなのでスケーリング
+    // 前の点を消す
+    if (lastY >= 0) {
+      M5.Lcd.fillCircle(centerX, lastY, 5, BLACK);
+    }
+    // 新しい点を描画
+    M5.Lcd.fillCircle(centerX, y, 5, GREEN);
+    lastY = y;
   }
+  else{
+    // ----------------------------- movie mode -----------------------------
+    // 16msごとに実行
+    if ((float)((now - lastFrame)/1000.0f) >= frameTime) {
+      lastFrame = now;
+      // M5.Lcd.setCursor(0, 120);
+      // M5.Lcd.printf("now %f", now);
+      if (sensorResetTime > SENSORRESETTIME)
+      {
+        // sensorReset
+        sensorReset();
+        sensorResetTimes++;
+        sensorResetTime = 0;
+        M5.Lcd.setCursor(0, 140);
+        M5.Lcd.printf("RESETSENSOR %d", sensorResetTimes);
+      }
+      totalFrame++;
+      M5.Lcd.setCursor(0, 160);
+      M5.Lcd.printf("TOTALFRAME %d", totalFrame);
+      if ((int)totalFrame % MOVIEFPS  == 0)
+      {
+        maxDuty = MINLEVEL + (MAXLEVEL - MINLEVEL) * easeOutSine(rateList[cursol]);
+        cursol++;
+        if(cursol >= valueCount)
+        {
+          cursol = 0;
+          isSimulationMode = true;
+        }
+        M5.Lcd.setCursor(0, 180);
+        M5.Lcd.printf("csv index %d", cursol);
+      }
+      
+    }else{
+      return;
+    }
+    // 起動時は回転が安定しないので、ある程度速い速度から落としていく
+    MINLEVEL -= 0.5f;
+    if(MINLEVEL < MINLEVEL_FINAL)
+    {
+      MINLEVEL = MINLEVEL_FINAL;
+    }
+    int distance = sensor.readRangeContinuousMillimeters();
+    if (sensor.timeoutOccurred()) {
+      M5.Lcd.setCursor(0, 80);
+      M5.Lcd.print("TIMEOUT");
+    } else {
+      M5.Lcd.setCursor(0, 80);
+      M5.Lcd.print("        ");
+    }
 
-  // --- 出力PWM ---
-  int duty = maxDuty * coef;
-  // int duty = (int)(fabs(s) * maxDuty * coef);
-  if (duty > MAXLEVEL) duty = maxDuty;
+    // --- 最大値/最小値の記録 ---
+    if (distance > 100 && distance < 300) {  // 有効値のみ
+      if (distance < distanceMin) distanceMin = distance;
+      if (distance > distanceMax) distanceMax = distance;
+    }
 
-  // if (s >= 0) {
-  //   ledcWrite(CH_R, duty);
-  //   ledcWrite(CH_L, 0);
-  // } else {
-  //   ledcWrite(CH_R, 0);
-  //   ledcWrite(CH_L, duty);
-  // }
-  ledcWrite(CH_R, duty);
+    // キャリブレーション完了判定（ある程度差が取れたら）
+    if (!calibrated && (distanceMax - distanceMin > 100)) {
+      calibrated = true;
+      M5.Lcd.setCursor(0, 120);
+      M5.Lcd.printf("Calib OK: min=%d, max=%d\n", distanceMin, distanceMax);
+    }
 
-  // --- 表示 ---
-  M5.Lcd.setCursor(0, 30);
-  M5.Lcd.printf("distance[mm]: %5d  phi: %d coef:%.2f duty:%4d\n", distance, phi, coef, duty);
+    // --- サイン波PWM ---
+    unsigned long t = millis() - startMillis;
+    float theta = 2.0 * PI * (t % (unsigned long)PERIOD) / PERIOD;
+    float s = sin(theta); // -1 .. +1
+
+    // // --- 位相角の算出（距離ベース）---
+    // float phi = 0.0;
+    // float norm = 0.0;
+    // if (calibrated) {
+    //   norm = (float)(distance - distanceMin) / (distanceMax - distanceMin); // 0..1
+    //   if (norm < 0) norm = 0;
+    //   if (norm > 1) norm = 1;
+    //   phi = norm * PI;  // 0 (下) → π (上)
+    // }
+
+    // --- 補正係数の計算 ---
+    float coef = 1.0;
+    // 速度方向の算出
+    int phi = computePhase(distance);
+    if (calibrated) {
+      if (phi) {
+        // 上昇時 → トルク不足なので強め (例: 1.2倍)
+        coef = 1.4;
+        coef = coef - distansRate * distansRate * distansRate * 0.95f;
+      } else {
+        // 下降時 → 重力で加速するので弱め (例: 0.8倍)
+        coef = 0.55;
+        coef = coef - distansRate * distansRate * 0.27f;
+        // 位相に応じてさらに調整しても良い（例: cos(phi)など）
+        coef = coef + (1 - distansRate) * (1 - distansRate) * (1 - distansRate) * 0.7f;
+        // ledcWrite(CH_L, MAX_DUTY * coef * 0.5);
+      }
+    }
+
+    // --- 出力PWM ---
+    int duty = maxDuty * coef;
+    // int duty = (int)(fabs(s) * maxDuty * coef);
+    if (duty > MAXLEVEL) duty = maxDuty;
+
+    // if (s >= 0) {
+    //   ledcWrite(CH_R, duty);
+    //   ledcWrite(CH_L, 0);
+    // } else {
+    //   ledcWrite(CH_R, 0);
+    //   ledcWrite(CH_L, duty);
+    // }
+    ledcWrite(CH_R, duty);
+
+    // --- 表示 ---
+    M5.Lcd.setCursor(0, 30);
+    M5.Lcd.printf("distance[mm]: %5d  phi: %d coef:%.2f duty:%4d\n", distance, phi, coef, duty);
+
+  }
 
   M5.Lcd.setCursor(0, 90);
   M5.Lcd.printf("sd data num %d", valueCount);
   // delay(1);  // 更新周期
 
-  // BreathWave
-
-  float dt = 0.016f; // 60fps
-  breath.update(dt);
-
-  float value = breath.getValue01();
-  M5.Lcd.setCursor(0, 200);
-  M5.Lcd.printf("BreathWave %f", value);
 }
