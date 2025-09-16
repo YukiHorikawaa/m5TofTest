@@ -319,9 +319,9 @@ void loop()
     breath.update(dt, &pn, &pnFreq);
     float breathRate = breath.getValue01();
     M5.Lcd.setCursor(0, 200);
-    M5.Lcd.printf("BreathWave %f", breathRate);
-    M5.Lcd.setCursor(0, 220);
-    M5.Lcd.printf("SIM MIN %d MAX %d", MINLEVEL_SIM, MAXLEVEL_SIM);
+    // M5.Lcd.printf("BreathWave %f", breathRate);
+    // M5.Lcd.setCursor(0, 220);
+    // M5.Lcd.printf("SIM MIN %d MAX %d", MINLEVEL_SIM, MAXLEVEL_SIM);
     int duty_sim = MINLEVEL_SIM + (MAXLEVEL_SIM - MINLEVEL_SIM) * breathRate;
     // int duty_sim = MINLEVEL_SIM + (MAXLEVEL_SIM - MINLEVEL_SIM) * easeOutSine(breathRate);
     if (duty_sim > 1023)

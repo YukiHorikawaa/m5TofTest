@@ -2,6 +2,8 @@
 #include <Arduino.h>
 #include "PinkNoise.h"
 
+#include <M5Stack.h>
+
 #define MAX_SIM_DATA 100   // 配列の最大サイズ
 
 class BreathWave {

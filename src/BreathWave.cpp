@@ -16,7 +16,7 @@ void BreathWave::update(float dt, PinkNoiseGenerator *pn, PinkNoiseGenerator *pn
     timeSec += dt;
 
     // ランダムにターゲットノイズ更新
-    if (random(0, 100) < 10) { // 2%確率
+    if (random(0, 100) < 2) { // 2%確率
         targetAmpNoise  = (PinkNoise_next(pn) * 2.0f - 1.0f) * noiseStrength;
         targetFreqNoise = (PinkNoise_next(pnFreq) * 2.0f - 1.0f) * noiseStrength * 0.25f;
     }
@@ -26,6 +26,8 @@ void BreathWave::update(float dt, PinkNoiseGenerator *pn, PinkNoiseGenerator *pn
     // smoothFreqNoise += (targetFreqNoise - smoothFreqNoise) * noiseLerpSpeed * dt;
     smoothAmpNoise  = Lerp(smoothAmpNoise,  targetAmpNoise,  noiseLerpSpeed);
     smoothFreqNoise = Lerp(smoothFreqNoise, targetFreqNoise, noiseLerpSpeed);
+    M5.Lcd.setCursor(0, 220);
+    M5.Lcd.printf("Noise Amp %.3f Freq %.3f", smoothAmpNoise, smoothFreqNoise);
     // smoothAmpNoise  = Lerp(smoothAmpNoise,  targetAmpNoise,  noiseLerpSpeed * dt);
     // smoothFreqNoise = Lerp(smoothFreqNoise, targetFreqNoise, noiseLerpSpeed * dt);
 }
