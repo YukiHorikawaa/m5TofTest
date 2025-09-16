@@ -22,9 +22,9 @@ float PinkNoise_next(PinkNoiseGenerator *pn) {
     }
     if (i < PINK_ROWS) {
 #if defined(ESP32)
-        pn->rows[i] = (unsigned long)esp_random();
+        pn->rows[i] = (unsigned long)esp_random()/5.0f;
 #else
-        pn->rows[i] = random(0, 0x7FFFFFFF);
+        pn->rows[i] = random(0, 0x7FFFFFFF)/5.0f;
 #endif
     }
 

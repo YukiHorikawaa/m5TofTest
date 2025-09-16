@@ -32,6 +32,10 @@ private:
     float targetFreqNoise;
     float smoothFreqNoise;
     int listSize = 0;
+    static const int AVG_WINDOW = 5;   // 移動平均の窓サイズ
+    float valueHistory[AVG_WINDOW];    // 過去の値
+    int   valueIndex = 0;              // 現在の書き込み位置
+    int   valueCount = 0;              // スタックに入っている値の数（起動直後は5未満）
 };
 
 // C言語版 Lerp

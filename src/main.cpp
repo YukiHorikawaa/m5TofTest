@@ -42,7 +42,9 @@ const int RES  = 10;     // 10bit (0..1023)
 // int MAX_DUTY = 500;
 int maxDuty = 500;
 int MAXLEVEL = 1023;
+int MAXLEVEL_SIM = 1023;
 int MINLEVEL = 1023;
+int MINLEVEL_SIM = 1023;
 int MINLEVEL_FINAL = 0;
 int MOVIEFPS = 3;
 // int MINLEVEL_FINAL = 500;
@@ -225,23 +227,30 @@ void sd()
         int fourthComma = line.indexOf(',', thirdComma + 1);
         int fifthComma  = line.indexOf(',', fourthComma + 1);
         int sixthComma  = line.indexOf(',', fifthComma + 1);
+        int seventhComma = line.indexOf(',', sixthComma + 1);
+        int eighthComma = line.indexOf(',', seventhComma + 1);
 
 
         if (firstComma > 0 && secondComma > firstComma) {
           String maxStr = line.substring(0, firstComma);
           String minStr = line.substring(firstComma + 1, secondComma);
           String fpsStr = line.substring(secondComma + 1, thirdComma);
-          String timeStr = line.substring(thirdComma + 1, fourthComma);
-          String freqStr = line.substring(fourthComma + 1, fifthComma);
-          String strengthStr = line.substring(fifthComma + 1, sixthComma);
-          String lerpStr = line.substring(sixthComma + 1, line.length());
+          String MAXLEVEL_SIMStr = line.substring(thirdComma + 1, fourthComma);
+          String MINLEVEL_SIMStr = line.substring(fourthComma + 1, fifthComma);
+          String timeStr = line.substring(fifthComma + 1, sixthComma);
+          String freqStr = line.substring(sixthComma + 1, seventhComma);
+          String strengthStr = line.substring(seventhComma + 1, eighthComma);
+          String lerpStr = line.substring(eighthComma + 1, line.length());
           // moter
           MAXLEVEL = maxStr.toInt();
           MINLEVEL_FINAL = minStr.toInt();
           MOVIEFPS     = fpsStr.toInt();
+          // simulation
+          MAXLEVEL_SIM = MAXLEVEL_SIMStr.toInt();
+          MINLEVEL_SIM = MINLEVEL_SIMStr.toInt();
           // set simulation
           simulationDuration = timeStr.toFloat();
-          breath.setParameter(freqStr.toFloat()/10.0f, strengthStr.toFloat()/10.0f, lerpStr.toFloat());
+          breath.setParameter(freqStr.toFloat(), strengthStr.toFloat(), lerpStr.toFloat());
         }
         firstLine = false;  // 以降はデータ行
       } else {
@@ -311,7 +320,19 @@ void loop()
     float breathRate = breath.getValue01();
     M5.Lcd.setCursor(0, 200);
     M5.Lcd.printf("BreathWave %f", breathRate);
-    int duty_sim = breathRate * MAXLEVEL;
+    M5.Lcd.setCursor(0, 220);
+    M5.Lcd.printf("SIM MIN %d MAX %d", MINLEVEL_SIM, MAXLEVEL_SIM);
+    int duty_sim = MINLEVEL_SIM + (MAXLEVEL_SIM - MINLEVEL_SIM) * breathRate;
+    // int duty_sim = MINLEVEL_SIM + (MAXLEVEL_SIM - MINLEVEL_SIM) * easeOutSine(breathRate);
+    if (duty_sim > 1023)
+    {
+      duty_sim = 1023;
+    }
+    if (duty_sim < 0)
+    {
+      duty_sim = 0;
+    }
+    
     ledcWrite(CH_R, duty_sim);
     simulationTime += (float)(deltaTime / 1000.0f);
     if (simulationTime >= simulationDuration)
